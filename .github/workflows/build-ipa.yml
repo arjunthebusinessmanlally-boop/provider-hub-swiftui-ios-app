@@ -1,0 +1,58 @@
+name: Build unsigned IPA
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # macos-14 has been retired by GitHub; macos-15 is the oldest macOS image left.
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Archive without signing
+        run: |
+          xcodebuild archive \
+            -project ProviderHub.xcodeproj \
+            -scheme ProviderHub \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath build/ProviderHub.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+
+      - name: Package the IPA
+        run: |
+          app=build/ProviderHub.xcarchive/Products/Applications/ProviderHub.app
+          # A broken bundle should fail here, not on someone's phone.
+          test -x "$app/ProviderHub"
+          test -f "$app/providers.json"
+          test -f "$app/Assets.car"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = local.ollie.providerhub
+          test "$(plutil -extract MinimumOSVersion raw "$app/Info.plist")" = 16.0
+          mkdir -p build/Payload
+          cp -R "$app" build/Payload/
+          cd build
+          zip -qry ProviderHub-unsigned.ipa Payload
+          ls -lh ProviderHub-unsigned.ipa
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: build/ProviderHub-unsigned.ipa
+          # Upload the .ipa itself instead of a zip that contains it.
+          archive: false
+          if-no-files-found: error

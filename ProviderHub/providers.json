@@ -1,0 +1,42 @@
+[
+  {
+    "id": "demo-apple-status",
+    "name": "Apple System Status",
+    "mode": "manual",
+    "url": "https://www.apple.com/support/systemstatus/",
+    "notes": "Run check opens the page. Confirm that it loads and the services you need are available."
+  },
+  {
+    "id": "demo-github-status",
+    "name": "GitHub Status",
+    "mode": "manual",
+    "url": "https://www.githubstatus.com",
+    "success_text": ["All Systems Operational"],
+    "notes": "Look for \"All Systems Operational\" at the top of the page."
+  },
+  {
+    "id": "demo-health",
+    "name": "My Server Health",
+    "mode": "automated",
+    "endpoint": "/health",
+    "success_text": ["ok", "healthy"],
+    "notes": "Set the endpoint base URL in Settings, then run the check."
+  },
+  {
+    "id": "demo-contact-form",
+    "name": "Contact Form Demo",
+    "mode": "manual",
+    "url": "https://example.com",
+    "fields": [
+      { "key": "name", "type": "text", "selector": "#name" },
+      { "key": "email", "type": "email", "selector": "#email" }
+    ],
+    "consents": [
+      { "key": "terms", "label": "Accept the terms", "selector": "#terms", "required": true }
+    ],
+    "submit": "#submit",
+    "success_text": ["Thank you"],
+    "reward_hint": "Confirmation message",
+    "notes": "Shows every field a spec can have."
+  }
+]
