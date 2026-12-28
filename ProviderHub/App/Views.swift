@@ -4,11 +4,13 @@ import SwiftUI
 
 @main
 struct ProviderHubApp: App {
-    @StateObject private var state = AppState()
+    @StateObject private var state = ProviderStore()
 
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(state)
+            RootView()
+                .environmentObject(state)
+                .task { await state.load() }
         }
     }
 }
@@ -18,7 +20,7 @@ enum AppTab: Hashable {
 }
 
 struct RootView: View {
-    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var state: ProviderStore
     @State private var tab = AppTab.resting
 
     var body: some View {
@@ -35,40 +37,29 @@ struct RootView: View {
                 .tabItem { Label("Add", systemImage: "plus.circle") }
                 .tag(AppTab.add)
             SettingsView(saved: state.settings)
+                .id(state.isLoaded)
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }
-        .alert(
-            "Something went wrong",
-            isPresented: Binding(
-                get: { state.errorMessage != nil },
-                set: { if !$0 { state.errorMessage = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(state.errorMessage ?? "")
-        }
+        .toast($state.toast)
     }
 }
 
 // MARK: - Resting
 
 struct RestingView: View {
-    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var state: ProviderStore
     @Binding var tab: AppTab
     @State private var selected: ProviderSpec?
 
     var body: some View {
         NavigationStack {
-            List(state.resting) { spec in
+            List(state.resting.map(\.spec)) { spec in
                 Button { selected = spec } label: {
-                    ProviderRow(spec: spec, result: state.results[spec.id])
+                    ProviderRow(spec: spec, result: state.lastResult[spec.id])
                 }
                 .swipeActions {
-                    if state.isUserAdded(spec.id) {
-                        Button("Delete", role: .destructive) { state.delete(spec.id) }
-                    }
+                    Button("Delete", role: .destructive) { state.remove(spec.id) }
                 }
             }
             .overlay {
@@ -90,15 +81,15 @@ struct RestingView: View {
 // MARK: - Active
 
 struct ActiveView: View {
-    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var state: ProviderStore
     @Binding var tab: AppTab
     @State private var selected: ProviderSpec?
 
     var body: some View {
         NavigationStack {
-            List(state.active) { spec in
+            List(state.active.map(\.spec)) { spec in
                 Button { selected = spec } label: {
-                    ProviderRow(spec: spec, result: state.results[spec.id], showsResult: true)
+                    ProviderRow(spec: spec, result: state.lastResult[spec.id], showsResult: true)
                 }
                 .swipeActions {
                     Button { state.moveToResting(spec.id) } label: {
@@ -137,7 +128,7 @@ struct ActiveView: View {
 
 struct ProviderRow: View {
     let spec: ProviderSpec
-    let result: CheckResult?
+    let result: CheckRecord?
     var showsResult = false
 
     var body: some View {
@@ -157,7 +148,7 @@ struct ProviderRow: View {
                         .font(.caption)
                         .foregroundColor(result.passed ? .secondary : .red)
                         .lineLimit(2)
-                    CheckDate(date: result.lastChecked)
+                    CheckDate(date: result.date)
                 }
             }
             Spacer(minLength: 8)
@@ -192,7 +183,7 @@ struct CheckDate: View {
 struct ProviderDetail: View {
     let id: String
 
-    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var state: ProviderStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var awaitingAnswer = false
@@ -250,18 +241,18 @@ struct ProviderDetail: View {
                     .buttonStyle(.bordered)
                 }
                 .padding(.vertical, 4)
-            } else if !isRunning, let result = state.results[id] {
+            } else if !isRunning, let result = state.lastResult[id] {
                 ResultCard(result: result)
             }
 
-            if state.isActive(id) {
+            if state.entry(id)?.isActive == true {
                 Button {
                     state.moveToResting(id)
                     dismiss()
                 } label: {
                     Label("Move back to Resting", systemImage: "moon.zzz")
                 }
-            } else if !isRunning, !awaitingAnswer, state.results[id]?.passed == true {
+            } else if !isRunning, !awaitingAnswer, state.lastResult[id]?.passed == true {
                 Button {
                     state.moveToActive(id)
                     dismiss()
@@ -284,7 +275,7 @@ struct ProviderDetail: View {
         case .manual:
             return "Opens the reference URL in your browser. Come back here to record the result."
         case .automated:
-            return "Sends one GET request to the endpoint. Nothing is submitted."
+            return "Sends this spec to the endpoint and reads the status in its reply."
         }
     }
 
@@ -294,18 +285,18 @@ struct ProviderDetail: View {
             awaitingAnswer = true
             if let url = spec.referenceURL { openURL(url) }
         case .automated:
-            Task { await state.runAutomatedCheck(id) }
+            Task { await state.runCheck(id) }
         }
     }
 
     private func answer(_ worked: Bool) {
-        state.recordManualCheck(id, worked: worked)
+        state.recordManualCheck(id, passed: worked)
         awaitingAnswer = false
     }
 }
 
 struct ResultCard: View {
-    let result: CheckResult
+    let result: CheckRecord
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -316,7 +307,7 @@ struct ResultCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(result.passed ? "Passed" : "Failed").font(.headline)
                 Text(result.message).font(.subheadline)
-                CheckDate(date: result.lastChecked)
+                CheckDate(date: result.date)
             }
         }
         .padding(.vertical, 4)
@@ -414,7 +405,7 @@ struct SpecItem: View {
 // MARK: - Add
 
 struct AddProviderView: View {
-    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var state: ProviderStore
     @Binding var tab: AppTab
     @State private var text = ""
     @State private var parsed: [ProviderSpec] = []
@@ -427,8 +418,7 @@ struct AddProviderView: View {
       "id": "example-site",
       "name": "Example Site",
       "mode": "automated",
-      "endpoint": "https://example.com",
-      "success_text": ["Example Domain"]
+      "endpoint": "/check"
     }
     """
 
@@ -556,7 +546,7 @@ struct AddProviderView: View {
 // MARK: - Settings
 
 struct SettingsView: View {
-    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var state: ProviderStore
     @State private var draft: AppSettings
     @State private var errorMessage: String?
     @FocusState private var isEditing: Bool
@@ -641,17 +631,17 @@ struct SettingsView: View {
 // MARK: - Check results
 
 struct AccountsView: View {
-    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var state: ProviderStore
 
     var body: some View {
-        List(state.history) { result in
+        List(state.records) { result in
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: result.providerName).font(.headline)
                 ResultCard(result: result)
             }
         }
         .overlay {
-            if state.history.isEmpty {
+            if state.records.isEmpty {
                 EmptyState(
                     icon: "clock.arrow.circlepath",
                     title: "No checks yet",
