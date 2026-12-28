@@ -7,11 +7,11 @@ struct ActiveView: View {
     var body: some View {
         NavigationStack(path: $router.activePath) {
             List(store.active) { entry in
-                NavigationLink(value: Route.provider(entry.id)) {
-                    ProviderRow(spec: entry.spec, result: store.lastResult[entry.id], showsResult: true)
+                ProviderRow(entry: entry, state: store.state(of: entry.id), result: store.lastResult[entry.id]) {
+                    router.activePath.append(.provider(entry.id))
                 }
             }
-            .screenBackground()
+            .listScreen()
             .overlay {
                 if store.isLoaded, store.active.isEmpty {
                     EmptyState(

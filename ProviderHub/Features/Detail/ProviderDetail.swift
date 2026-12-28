@@ -120,7 +120,9 @@ struct ResultCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(result.passed ? "Passed" : "Failed").font(.headline)
                 Text(result.message).font(.subheadline)
-                CheckDate(date: result.date)
+                Text(result.date.formatted(date: .abbreviated, time: .shortened))
+                    .font(DS.Typography.caption)
+                    .foregroundColor(DS.Palette.muted)
             }
         }
         .padding(.vertical, 4)

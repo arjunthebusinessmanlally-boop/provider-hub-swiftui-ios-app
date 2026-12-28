@@ -1,36 +1,80 @@
 import SwiftUI
 
 struct ProviderRow: View {
-    let spec: ProviderSpec
+    let entry: ProviderEntry
+    let state: CheckState
     let result: CheckRecord?
-    var showsResult = false
+    let action: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 12) {
-            StatusDot(state: CheckState(passed: result?.passed))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(spec.name)
-                    .font(.body.weight(.medium))
-                    .foregroundColor(.primary)
-                Text(spec.id)
-                    .font(.caption.monospaced())
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if showsResult, let result {
-                    Text(result.message)
-                        .font(.caption)
-                        .foregroundColor(result.passed ? .secondary : .red)
+        Button(action: action) {
+            HStack(spacing: DS.Space.s) {
+                StatusIndicator(state: state)
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    Text(verbatim: entry.spec.name)
+                        .font(DS.Typography.headline)
+                        .foregroundColor(DS.Palette.text)
+                    Text(verbatim: entry.id)
+                        .font(DS.Typography.mono)
+                        .foregroundColor(DS.Palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(status)
+                        .font(DS.Typography.caption)
+                        .foregroundColor(state.tint)
                         .lineLimit(2)
-                    CheckDate(date: result.date)
+                    if typeSize.isAccessibilitySize { ModeBadge(mode: entry.spec.mode) }
                 }
+                Spacer(minLength: DS.Space.xs)
+                if !typeSize.isAccessibilitySize { ModeBadge(mode: entry.spec.mode) }
+                Image(systemName: "chevron.right")
+                    .font(DS.Typography.captionStrong)
+                    .foregroundColor(DS.Palette.muted)
             }
-            Spacer(minLength: 8)
-            ModeBadge(mode: spec.mode)
+            .frame(minHeight: DS.Size.row)
+            .contentShape(Rectangle())
         }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+        .buttonStyle(PressableStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(entry.spec.name)
+        .accessibilityValue("\(entry.spec.mode.label). \(status)")
+        .accessibilityHint("Opens the provider")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, action)
+        .listRowBackground(DS.Palette.surface)
+        .listRowSeparatorTint(DS.Palette.separator)
+    }
+
+    /// Says in words what the dot says in color.
+    private var status: String {
+        switch state {
+        case .running:
+            return "Checking…"
+        case .unchecked:
+            return "Not checked"
+        case .passed, .failed:
+            guard let result else { return state.label }
+            let time = "\(state.label) \(result.date.formatted(.relative(presentation: .named)))"
+            return state == .failed ? "\(time): \(result.message)" : time
+        }
+    }
+}
+
+/// The status dot, or a spinner of the same width while a check runs.
+struct StatusIndicator: View {
+    let state: CheckState
+
+    var body: some View {
+        ZStack {
+            if state == .running {
+                ProgressView().controlSize(.small)
+            } else {
+                StatusDot(state: state)
+            }
+        }
+        .frame(width: DS.Space.l)
     }
 }
 
@@ -38,16 +82,6 @@ struct ModeBadge: View {
     let mode: ProviderMode
 
     var body: some View {
-        Badge(text: mode.label, tint: mode == .manual ? DS.Palette.warning : DS.Palette.accent)
-    }
-}
-
-struct CheckDate: View {
-    let date: Date
-
-    var body: some View {
-        Text("Checked \(date.formatted(date: .abbreviated, time: .shortened))")
-            .font(.caption)
-            .foregroundColor(.secondary)
+        Badge(text: mode.label, tint: mode == .manual ? DS.Palette.muted : DS.Palette.accent)
     }
 }

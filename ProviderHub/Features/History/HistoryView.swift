@@ -12,7 +12,7 @@ struct HistoryView: View {
                     ResultCard(result: record)
                 }
             }
-            .screenBackground()
+            .listScreen()
             .overlay {
                 if store.isLoaded, store.records.isEmpty {
                     EmptyState(
