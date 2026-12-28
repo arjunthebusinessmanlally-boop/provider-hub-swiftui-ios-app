@@ -142,7 +142,7 @@ struct ProviderRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            StatusDot(passed: result?.passed)
+            StatusDot(state: CheckState(passed: result?.passed))
             VStack(alignment: .leading, spacing: 3) {
                 Text(spec.name)
                     .font(.body.weight(.medium))
@@ -169,49 +169,12 @@ struct ProviderRow: View {
     }
 }
 
-struct StatusDot: View {
-    /// nil means the provider has never been checked.
-    let passed: Bool?
-
-    var body: some View {
-        Circle()
-            .fill(color)
-            .frame(width: 10, height: 10)
-            .accessibilityElement()
-            .accessibilityLabel(label)
-    }
-
-    private var color: Color {
-        switch passed {
-        case .some(true): return .green
-        case .some(false): return .red
-        case .none: return Color(.systemGray3)
-        }
-    }
-
-    private var label: String {
-        switch passed {
-        case .some(true): return "Last check passed"
-        case .some(false): return "Last check failed"
-        case .none: return "Not checked"
-        }
-    }
-}
-
 struct ModeBadge: View {
     let mode: ProviderMode
 
     var body: some View {
-        Text(mode.label)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.15), in: Capsule())
-            .foregroundColor(color)
-            .fixedSize()
+        Badge(text: mode.label, tint: mode == .manual ? DS.Palette.warning : DS.Palette.accent)
     }
-
-    private var color: Color { mode == .manual ? .orange : .blue }
 }
 
 struct CheckDate: View {
@@ -221,34 +184,6 @@ struct CheckDate: View {
         Text("Checked \(date.formatted(date: .abbreviated, time: .shortened))")
             .font(.caption)
             .foregroundColor(.secondary)
-    }
-}
-
-struct EmptyState: View {
-    let icon: String
-    let title: String
-    let message: String
-    var actionTitle: String?
-    var action: () -> Void = {}
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 40))
-                .foregroundColor(.secondary)
-                .accessibilityHidden(true)
-            Text(title).font(.title3.weight(.semibold))
-            Text(message)
-                .font(.subheadline)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-            if let actionTitle {
-                Button(actionTitle, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 6)
-            }
-        }
-        .padding(32)
     }
 }
 
