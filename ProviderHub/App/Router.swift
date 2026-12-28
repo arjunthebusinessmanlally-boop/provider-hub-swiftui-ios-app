@@ -6,6 +6,7 @@ enum AppTab: Hashable {
 
 enum Route: Hashable {
     case provider(String)
+    case record(UUID)
     case settings
 }
 
@@ -44,6 +45,7 @@ extension View {
         navigationDestination(for: Route.self) { route in
             switch route {
             case .provider(let id): ProviderDetail(id: id)
+            case .record(let id): RecordDetail(id: id)
             case .settings: SettingsScreen()
             }
         }
