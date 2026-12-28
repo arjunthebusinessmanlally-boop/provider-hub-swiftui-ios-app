@@ -2,10 +2,12 @@ name: Build unsigned IPA
 
 on:
   push:
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   build:
@@ -47,12 +49,26 @@ jobs:
           mkdir -p build/Payload
           cp -R "$app" build/Payload/
           cd build
-          zip -qry ProviderHub-unsigned.ipa Payload
-          ls -lh ProviderHub-unsigned.ipa
+          zip -qry ProviderHub.ipa Payload
+          ls -lh ProviderHub.ipa
 
-      - uses: actions/upload-artifact@v7
+      - name: Upload the IPA
+        id: upload
+        uses: actions/upload-artifact@v7
         with:
-          path: build/ProviderHub-unsigned.ipa
+          path: build/ProviderHub.ipa
           # Upload the .ipa itself instead of a zip that contains it.
           archive: false
           if-no-files-found: error
+
+      - name: Comment the download link on the pull request
+        # Pull requests from forks get a read-only token and cannot comment.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          URL: ${{ steps.upload.outputs.artifact-url }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --edit-last --create-if-none \
+            --body "Unsigned IPA for ${SHA:0:7}: [ProviderHub.ipa]($URL)"
