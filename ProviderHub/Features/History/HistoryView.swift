@@ -9,7 +9,7 @@ struct HistoryView: View {
             List(store.records) { record in
                 VStack(alignment: .leading, spacing: DS.Space.xxs) {
                     Text(verbatim: record.providerName).font(DS.Typography.headline)
-                    ResultCard(result: record)
+                    Text(verbatim: record.message).font(DS.Typography.caption)
                 }
             }
             .listScreen()

@@ -75,7 +75,7 @@ struct RestingView: View {
 
     private func startCheck(_ entry: ProviderEntry) {
         switch entry.spec.mode {
-        case .automated: Task { await store.runCheck(entry.id) }
+        case .automated: store.startCheck(entry.id)
         case .manual: router.restingPath.append(.provider(entry.id))
         }
     }

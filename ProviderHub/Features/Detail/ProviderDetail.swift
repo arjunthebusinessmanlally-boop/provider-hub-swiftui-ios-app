@@ -1,172 +1,233 @@
 import SwiftUI
 
 struct ProviderDetail: View {
-    let id: String
-
-    @EnvironmentObject private var state: ProviderStore
+    @EnvironmentObject private var store: ProviderStore
+    @EnvironmentObject private var router: Router
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @State private var awaitingAnswer = false
+
+    /// Changes if the user edits the id.
+    @State private var id: String
+    @State private var page: ReferencePage?
+    @State private var isAwaitingAnswer = false
+    @State private var isEditing = false
+    @State private var pendingDelete: ProviderEntry?
+
+    init(id: String) {
+        _id = State(initialValue: id)
+    }
 
     var body: some View {
         Group {
-            if let spec = state.provider(id) {
-                List {
-                    checkSection(spec)
-                    SpecSummary(spec: spec)
-                }
-            } else {
-                EmptyState(icon: "questionmark.circle", title: "Provider removed", message: "It is no longer in the app.")
+            if let entry = store.entry(id) {
+                content(entry)
+            } else if store.isLoaded {
+                EmptyState(
+                    icon: "questionmark.circle",
+                    title: "Provider not found",
+                    message: "It may have been deleted.",
+                    actionTitle: "Go back"
+                ) { dismiss() }
+                .frame(maxHeight: .infinity)
+                .screenBackground()
             }
         }
-        .navigationTitle(state.provider(id)?.name ?? "Provider")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var isRunning: Bool { state.runningChecks.contains(id) }
-
-    @ViewBuilder
-    private func checkSection(_ spec: ProviderSpec) -> some View {
-        Section {
-            Button { runCheck(spec) } label: {
-                HStack {
-                    Label("Run check", systemImage: spec.mode == .manual ? "safari" : "play.circle")
-                    Spacer()
-                    if isRunning { ProgressView() }
-                }
-            }
-            .disabled(isRunning)
-
-            if awaitingAnswer {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Did it work?").font(.headline)
-                    HStack {
-                        // Explicit styles keep the two buttons separately tappable in a List row.
-                        Button { answer(true) } label: {
-                            Label("Yes", systemImage: "checkmark").frame(maxWidth: .infinity)
-                        }
-                        .tint(.green)
-                        Button { answer(false) } label: {
-                            Label("No", systemImage: "xmark").frame(maxWidth: .infinity)
-                        }
-                        .tint(.red)
+    private func content(_ entry: ProviderEntry) -> some View {
+        ScrollView {
+            VStack(spacing: DS.Space.m) {
+                HeaderCard(spec: entry.spec)
+                actionCard(entry.spec)
+                if isAwaitingAnswer {
+                    AnswerCard { passed in
+                        isAwaitingAnswer = false
+                        store.recordManualCheck(id, passed: passed)
                     }
-                    .buttonStyle(.bordered)
+                } else if let record = store.lastResult[id], !isRunning {
+                    ResultCard(record: record).id(record.id)
                 }
-                .padding(.vertical, 4)
-            } else if !isRunning, let result = state.lastResult[id] {
-                ResultCard(result: result)
+                moveCard(entry)
+                SpecCard(spec: entry.spec)
             }
-
-            if state.entry(id)?.isActive == true {
-                Button {
-                    state.moveToResting(id)
-                    dismiss()
+            .padding(DS.Space.m)
+            .animation(DS.Motion.snappy, value: store.state(of: id))
+            .animation(DS.Motion.snappy, value: isAwaitingAnswer)
+        }
+        .refreshable { await store.load() }
+        .screenBackground()
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button { isEditing = true } label: { Label("Edit JSON", systemImage: "square.and.pencil") }
+                Menu {
+                    Button(action: duplicate) { Label("Duplicate", systemImage: "plus.square.on.square") }
+                    Button(role: .destructive) { pendingDelete = entry } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
                 } label: {
-                    Label("Move back to Resting", systemImage: "moon.zzz")
-                }
-            } else if !isRunning, !awaitingAnswer, state.lastResult[id]?.passed == true {
-                Button {
-                    state.moveToActive(id)
-                    dismiss()
-                } label: {
-                    Label("Move to Active", systemImage: "bolt.fill")
-                        .font(.body.weight(.semibold))
+                    Label("More", systemImage: "ellipsis.circle")
                 }
             }
-        } header: {
-            Text("Check")
-        } footer: {
-            Text(checkHint(spec))
+        }
+        .confirmsDelete(of: $pendingDelete) { provider in
+            store.remove(provider.id)
+            dismiss()
+        }
+        .sheet(item: $page) { SafariView(url: $0.url).ignoresSafeArea() }
+        .sheet(isPresented: $isEditing) {
+            SpecEditor(original: entry.spec) { id = $0.id }
         }
     }
 
-    private func checkHint(_ spec: ProviderSpec) -> String {
+    // MARK: Check
+
+    private var isRunning: Bool { store.runningChecks.contains(id) }
+
+    private func actionCard(_ spec: ProviderSpec) -> some View {
+        Card {
+            SectionHeader(title: "Check", subtitle: hint(spec))
+            switch spec.mode {
+            case .automated:
+                PrimaryButton(title: isRunning ? "Checking" : "Run check", icon: "play.fill", isLoading: isRunning) {
+                    store.startCheck(id)
+                }
+                if isRunning {
+                    HStack {
+                        Text("Waiting for a reply. This can take up to 2 minutes.")
+                            .font(DS.Typography.caption)
+                            .foregroundColor(DS.Palette.muted)
+                        Spacer(minLength: DS.Space.xs)
+                        if store.canCancelCheck(id) {
+                            Button("Cancel") { store.cancelCheck(id) }
+                                .frame(minWidth: DS.Size.tapTarget, minHeight: DS.Size.tapTarget)
+                                .accessibilityLabel("Cancel check")
+                        }
+                    }
+                } else if needsBaseURL(spec) {
+                    SecondaryButton(title: "Set base URL in Settings", icon: "gearshape") { router.showSettings() }
+                } else if spec.endpoint == nil {
+                    SecondaryButton(title: "Add an endpoint", icon: "square.and.pencil") { isEditing = true }
+                }
+            case .manual:
+                PrimaryButton(
+                    title: spec.referenceURL == nil ? "Record a result" : "Open",
+                    icon: spec.referenceURL == nil ? "checklist" : "safari"
+                ) {
+                    isAwaitingAnswer = true
+                    page = spec.referenceURL.map(ReferencePage.init)
+                }
+            }
+        }
+    }
+
+    private func hint(_ spec: ProviderSpec) -> String {
         switch spec.mode {
-        case .manual where spec.referenceURL == nil:
-            return "No reference URL. Check this provider yourself, then record the result."
-        case .manual:
-            return "Opens the reference URL in your browser. Come back here to record the result."
         case .automated:
             return "Sends this spec to the endpoint and reads the status in its reply."
-        }
-    }
-
-    private func runCheck(_ spec: ProviderSpec) {
-        switch spec.mode {
+        case .manual where spec.referenceURL == nil:
+            return "This provider has no page to open. Check it yourself, then record the result."
         case .manual:
-            awaitingAnswer = true
-            if let url = spec.referenceURL { openURL(url) }
-        case .automated:
-            Task { await state.runCheck(id) }
+            return "Opens the reference page. Close it to record what you saw."
         }
     }
 
-    private func answer(_ worked: Bool) {
-        state.recordManualCheck(id, passed: worked)
-        awaitingAnswer = false
+    private func needsBaseURL(_ spec: ProviderSpec) -> Bool {
+        spec.endpoint?.hasPrefix("/") == true && store.settings.endpointBaseURL.isEmpty
     }
-}
 
-struct ResultCard: View {
-    let result: CheckRecord
+    // MARK: Move
 
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: result.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .font(.title2)
-                .foregroundColor(result.passed ? .green : .red)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(result.passed ? "Passed" : "Failed").font(.headline)
-                Text(result.message).font(.subheadline)
-                Text(result.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(DS.Typography.caption)
-                    .foregroundColor(DS.Palette.muted)
+    @ViewBuilder
+    private func moveCard(_ entry: ProviderEntry) -> some View {
+        if entry.isActive {
+            Card {
+                SectionHeader(title: "Active")
+                SecondaryButton(title: "Move back to Resting", icon: "tray.and.arrow.down") {
+                    store.moveToResting(id)
+                }
+            }
+        } else if !isRunning, !isAwaitingAnswer {
+            Card {
+                SectionHeader(title: "Resting")
+                switch store.state(of: id) {
+                case .passed:
+                    PrimaryButton(title: "Move to Active", icon: "checkmark.seal.fill") { store.moveToActive(id) }
+                case .failed:
+                    Text("Fix and re-check to move.")
+                        .font(DS.Typography.callout)
+                        .foregroundColor(DS.Palette.muted)
+                case .unchecked, .running:
+                    Text("Once a check passes, you can move this to Active.")
+                        .font(DS.Typography.callout)
+                        .foregroundColor(DS.Palette.muted)
+                }
             }
         }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
+    }
+
+    private func duplicate() {
+        guard let copy = store.duplicate(id) else { return }
+        store.toast = ToastItem("Duplicated as \(copy)", style: .success, actionTitle: "Open") {
+            router.showProvider(copy, isActive: false)
+        }
     }
 }
 
-/// Every field present in a spec. Shared by the detail sheet and the intake preview.
-struct SpecSummary: View {
+private struct ReferencePage: Identifiable {
+    let url: URL
+    var id: URL { url }
+}
+
+// MARK: - Cards
+
+private struct HeaderCard: View {
     let spec: ProviderSpec
 
     var body: some View {
-        Section("Spec") {
-            SpecValue("Name", spec.name)
-            SpecValue("ID", spec.id, monospaced: true)
-            HStack {
-                Text("Mode").foregroundColor(.secondary)
-                Spacer()
-                ModeBadge(mode: spec.mode)
-            }
-            SpecValue("URL", spec.url, monospaced: true)
-            SpecValue("Endpoint", spec.endpoint, monospaced: true)
-            SpecValue("Submit", spec.submit, monospaced: true)
-            SpecValue("Success text", spec.successText?.joined(separator: "\n"))
-            SpecValue("Reward hint", spec.rewardHint)
-            SpecValue("Notes", spec.notes)
-        }
-        if let fields = spec.fields, !fields.isEmpty {
-            Section("Fields") {
-                ForEach(Array(fields.enumerated()), id: \.offset) { _, field in
-                    SpecItem(title: field.key, tag: field.type, selector: field.selector)
-                }
+        Card {
+            Text(verbatim: spec.name)
+                .font(DS.Typography.title)
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: spec.id)
+                .font(DS.Typography.mono)
+                .foregroundColor(DS.Palette.muted)
+                .textSelection(.enabled)
+            ModeBadge(mode: spec.mode)
+            if let hint = spec.rewardHint, !hint.isBlank {
+                Label(hint, systemImage: "gift")
+                    .font(DS.Typography.callout)
+                    .foregroundColor(DS.Palette.warning)
             }
         }
-        if let consents = spec.consents, !consents.isEmpty {
-            Section("Consents") {
-                ForEach(Array(consents.enumerated()), id: \.offset) { _, consent in
-                    SpecItem(
-                        title: consent.label ?? consent.key,
-                        tag: consent.required == true ? "required" : "optional",
-                        selector: consent.selector
-                    )
-                }
-            }
+    }
+}
+
+/// Asks what happened after a manual check.
+private struct AnswerCard: View {
+    let onAnswer: (Bool) -> Void
+
+    var body: some View {
+        Card {
+            SectionHeader(title: "Result", subtitle: "Did it work as expected?")
+            PrimaryButton(title: "Mark passed", icon: "checkmark") { onAnswer(true) }
+            DestructiveButton(title: "Mark failed", icon: "xmark") { onAnswer(false) }
+        }
+    }
+}
+
+struct SpecCard: View {
+    let spec: ProviderSpec
+
+    var body: some View {
+        Card {
+            SectionHeader(title: "Spec")
+            SpecValue(label: "URL", value: spec.url, isMono: true)
+            SpecValue(label: "Endpoint", value: spec.endpoint, isMono: true)
+            SpecValue(label: "Fields", value: "\(spec.fields?.count ?? 0)")
+            SpecValue(label: "Consents", value: "\(spec.consents?.count ?? 0)")
+            SpecValue(label: "Submit", value: spec.submit, isMono: true)
+            SpecValue(label: "Success text", value: spec.successText?.joined(separator: ", "))
+            SpecValue(label: "Notes", value: spec.notes)
         }
     }
 }
@@ -175,44 +236,20 @@ struct SpecSummary: View {
 struct SpecValue: View {
     let label: String
     let value: String?
-    let monospaced: Bool
-
-    init(_ label: String, _ value: String?, monospaced: Bool = false) {
-        self.label = label
-        self.value = value
-        self.monospaced = monospaced
-    }
+    var isMono = false
 
     var body: some View {
-        if let value, !value.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(label).font(.caption).foregroundColor(.secondary)
-                // verbatim: pasted text must not be interpreted as Markdown.
+        if let value, !value.isBlank {
+            VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                Text(label)
+                    .font(DS.Typography.caption)
+                    .foregroundColor(DS.Palette.muted)
                 Text(verbatim: value)
-                    .font(monospaced ? .callout.monospaced() : .callout)
+                    .font(isMono ? DS.Typography.monoBody : DS.Typography.body)
                     .textSelection(.enabled)
             }
-        }
-    }
-}
-
-struct SpecItem: View {
-    let title: String
-    let tag: String
-    let selector: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text(verbatim: title)
-                Spacer()
-                Text(verbatim: tag).font(.caption).foregroundColor(.secondary)
-            }
-            if let selector {
-                Text(verbatim: selector)
-                    .font(.caption.monospaced())
-                    .foregroundColor(.secondary)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
         }
     }
 }

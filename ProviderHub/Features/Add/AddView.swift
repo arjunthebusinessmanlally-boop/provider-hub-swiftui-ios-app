@@ -31,7 +31,7 @@ struct AddView: View {
                                 .foregroundColor(.orange)
                         }
                     }
-                    SpecSummary(spec: spec)
+                    Section { SpecCard(spec: spec) }
                 }
             }
             .scrollDismissesKeyboard(.interactively)

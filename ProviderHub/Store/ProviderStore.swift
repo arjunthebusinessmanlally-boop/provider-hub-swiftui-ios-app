@@ -27,6 +27,7 @@ final class ProviderStore: ObservableObject {
     private var unsaved: Set<Unsaved> = []
     private var saveTask: Task<Void, Never>?
     private var bulkTask: Task<Void, Never>?
+    private var checkTasks: [String: Task<Void, Never>] = [:]
 
     init(
         persistence: Persistence = Persistence(),
@@ -224,6 +225,22 @@ final class ProviderStore: ObservableObject {
     }
 
     // MARK: Checks
+
+    /// Starts an automated check that keeps running if its screen closes.
+    func startCheck(_ id: String) {
+        guard !runningChecks.contains(id), checkTasks[id] == nil else { return }
+        checkTasks[id] = Task {
+            await runCheck(id)
+            let wasCancelled = Task.isCancelled
+            checkTasks[id] = nil
+            if wasCancelled { toast = ToastItem("Check cancelled") }
+        }
+    }
+
+    func cancelCheck(_ id: String) { checkTasks[id]?.cancel() }
+
+    /// False for checks started by "Check all", which has its own cancel button.
+    func canCancelCheck(_ id: String) -> Bool { checkTasks[id] != nil }
 
     /// Runs an automated check. Returns nil if it was cancelled or could not start.
     @discardableResult
