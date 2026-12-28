@@ -1,140 +1,290 @@
 import SwiftUI
 
 struct AddView: View {
-    @EnvironmentObject private var state: ProviderStore
-    @EnvironmentObject private var router: Router
-    @State private var text = ""
-    @State private var parsed: [ProviderSpec] = []
-    @State private var errorMessage: String?
-    @State private var addedCount = 0
-    @FocusState private var isEditing: Bool
-
-    private static let example = """
-    {
-      "id": "example-site",
-      "name": "Example Site",
-      "mode": "automated",
-      "endpoint": "/check"
+    private enum Source: String, CaseIterable, Identifiable {
+        case paste = "Paste JSON"
+        case url = "URL"
+        var id: String { rawValue }
     }
-    """
+
+    @EnvironmentObject private var store: ProviderStore
+    @EnvironmentObject private var router: Router
+    @AppStorage("addDraft") private var draft = ""
+    @AppStorage("addLastSaved") private var lastSaved = ""
+    @AppStorage("addURL") private var address = ""
+    @State private var source = Source.paste
+    @State private var fetched = ""
+    @State private var fetchTask: Task<Void, Never>?
+    @State private var validation = Validation.empty
+    @State private var errorMessage: String?
+    @FocusState private var isTyping: Bool
 
     var body: some View {
         NavigationStack {
-            Form {
-                editorSection
-                if !parsed.isEmpty { saveSection }
-                ForEach(parsed) { spec in
-                    if let warning = spec.warning {
-                        Section {
-                            Label("\(spec.name): \(warning)", systemImage: "exclamationmark.triangle")
-                                .font(.subheadline)
-                                .foregroundColor(.orange)
-                        }
+            ScrollView {
+                VStack(spacing: DS.Space.m) {
+                    Picker("Source", selection: $source) {
+                        ForEach(Source.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    Section { SpecCard(spec: spec) }
+                    .pickerStyle(.segmented)
+                    if let errorMessage {
+                        InlineError(message: errorMessage) { self.errorMessage = nil }
+                    }
+                    switch source {
+                    case .paste: pasteCard
+                    case .url: urlCard
+                    }
+                    ForEach(validation.specs) { SpecPreview(spec: $0) }
+                    PrimaryButton(title: saveTitle, icon: "tray.and.arrow.down.fill", action: save)
+                        .disabled(validation.specs.isEmpty)
                 }
+                .padding(DS.Space.m)
+                .animation(DS.Motion.snappy, value: validation)
+                .animation(DS.Motion.fade, value: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
+            .screenBackground()
+            .overlay {
+                if fetchTask != nil { LoadingOverlay(label: "Fetching spec") }
+            }
             .navigationTitle("Add")
             .toolbar {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") { isEditing = false }
+                    Button("Done") { isTyping = false }
                 }
             }
-            // A preview must always match the text above it.
-            .onChange(of: text) { newText in
-                parsed = []
-                errorMessage = nil
-                if !newText.isEmpty { addedCount = 0 }
+            .onChange(of: source) { _ in errorMessage = nil }
+            // Restarts on every keystroke, so only a 300 ms pause gets validated.
+            .task(id: ValidationInput(text: currentText, existing: store.entries.map(\.id))) {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                if !Task.isCancelled { validate() }
             }
         }
     }
 
-    private var editorSection: some View {
-        Section {
-            if let errorMessage {
-                Label(errorMessage, systemImage: "exclamationmark.octagon.fill")
-                    .font(.subheadline)
-                    .foregroundColor(.red)
-                    .listRowBackground(Color.red.opacity(0.12))
-            }
-            if addedCount > 0 {
-                HStack {
-                    Label(
-                        addedCount == 1 ? "Added 1 provider" : "Added \(addedCount) providers",
-                        systemImage: "checkmark.circle.fill"
-                    )
-                    .foregroundColor(.green)
-                    Spacer()
-                    Button("View") { router.tab = .resting }
-                }
-                .listRowBackground(Color.green.opacity(0.12))
-            }
-            TextEditor(text: $text)
-                .font(.callout.monospaced())
-                .frame(minHeight: 200)
-                .keyboardType(.asciiCapable)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($isEditing)
-                .accessibilityLabel("Provider JSON")
-            HStack {
+    private var currentText: String { source == .paste ? draft : fetched }
+
+    private var saveTitle: String {
+        validation.specs.count > 1 ? "Save \(validation.specs.count) to Resting" : "Save to Resting"
+    }
+
+    // MARK: Paste
+
+    private var pasteCard: some View {
+        Card {
+            SectionHeader(title: "Provider JSON", subtitle: "One provider, or an array of them.")
+            JSONEditor(text: $draft, label: "Provider JSON")
+                .focused($isTyping)
+                .frame(height: DS.Size.editor)
+            ValidationStatus(validation: validation)
+            HStack(spacing: DS.Space.s) {
                 PasteButton(payloadType: String.self) { strings in
                     guard let pasted = strings.first else { return }
-                    DispatchQueue.main.async { text = pasted }
+                    DispatchQueue.main.async { draft = pasted }
                 }
-                .labelStyle(.titleAndIcon)
+                .buttonBorderShape(.capsule)
                 Spacer()
-                if text.isEmpty {
-                    Button("Use example") { text = Self.example }
+                if !draft.isEmpty {
+                    TextAction(title: "Clear") { draft = "" }
+                } else if !lastSaved.isEmpty {
+                    TextAction(title: "Use last") { draft = lastSaved }
                 } else {
-                    Button("Clear", role: .destructive) { text = "" }
+                    TextAction(title: "Use example") { draft = Self.example }
                 }
             }
-            .buttonStyle(.borderless)
-            Button("Parse", action: parse)
-                .frame(maxWidth: .infinity)
-                .font(.body.weight(.semibold))
-                .disabled(text.isBlank)
-        } header: {
-            Text("Provider JSON")
-        } footer: {
-            Text("One provider object, or an array of them.")
         }
     }
 
-    private var saveSection: some View {
-        Section {
-            Button(action: save) {
-                Text(parsed.count == 1 ? "Save to Resting" : "Save \(parsed.count) to Resting")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity)
+    // MARK: URL
+
+    private var urlCard: some View {
+        Card {
+            SectionHeader(title: "JSON URL", subtitle: "A link that returns the raw JSON of a spec.")
+            TextField("https://example.com/provider.json", text: $address)
+                .font(DS.Typography.monoBody)
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .focused($isTyping)
+                .onSubmit(fetch)
+                .padding(.horizontal, DS.Space.s)
+                .frame(minHeight: DS.Size.button)
+                .background(
+                    DS.Palette.surfaceElevated,
+                    in: RoundedRectangle(cornerRadius: DS.Radius.small, style: .continuous)
+                )
+                .accessibilityLabel("JSON URL")
+            SecondaryButton(title: "Fetch", icon: "arrow.down.circle", isLoading: fetchTask != nil, action: fetch)
+                .disabled(address.isBlank)
+            if !fetched.isEmpty {
+                ValidationStatus(validation: validation)
+                TextAction(title: "Edit this JSON") {
+                    draft = fetched
+                    source = .paste
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
         }
     }
 
-    private func parse() {
-        isEditing = false
+    private func fetch() {
+        guard fetchTask == nil, !address.isBlank else { return }
+        isTyping = false
+        errorMessage = nil
+        fetched = ""
+        fetchTask = Task {
+            do {
+                let text = try await SpecFetcher().fetch(address)
+                if text.isBlank { throw SpecError(message: "That URL returned an empty file.") }
+                fetched = text
+            } catch {
+                errorMessage = "Could not fetch: \(HTTP.describe(error))"
+            }
+            fetchTask = nil
+        }
+    }
+
+    // MARK: Validate and save
+
+    private func validate() {
+        guard !currentText.isBlank else {
+            validation = .empty
+            return
+        }
         do {
-            parsed = try state.parse(text)
-            errorMessage = nil
+            validation = .valid(try store.parse(currentText))
         } catch {
-            parsed = []
-            errorMessage = error.localizedDescription
+            validation = .invalid(error.localizedDescription)
         }
     }
 
     private func save() {
         do {
-            try state.add(parsed)
-            addedCount = parsed.count
-            text = ""
+            // Parse again: the text may have changed since the last validation.
+            let specs = try store.parse(currentText)
+            try store.add(specs)
+            lastSaved = currentText
+            if source == .paste { draft = "" } else { fetched = "" }
+            validation = .empty
+            errorMessage = nil
+            isTyping = false
+            let message = specs.count == 1 ? "\(specs[0].name) saved to Resting" : "\(specs.count) saved to Resting"
+            store.toast = ToastItem(message, style: .success, actionTitle: "View") {
+                if specs.count == 1 {
+                    router.showProvider(specs[0].id, isActive: false)
+                } else {
+                    router.showResting()
+                }
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private static let example = """
+    {
+      "id": "example-site",
+      "name": "Example Site",
+      "mode": "manual",
+      "url": "https://example.com",
+      "notes": "Opens the page so you can check it."
+    }
+    """
+}
+
+// MARK: - Validation
+
+private struct ValidationInput: Hashable {
+    let text: String
+    let existing: [String]
+}
+
+private enum Validation: Equatable {
+    case empty
+    case valid([ProviderSpec])
+    case invalid(String)
+
+    var specs: [ProviderSpec] {
+        if case .valid(let specs) = self { return specs }
+        return []
+    }
+}
+
+private struct ValidationStatus: View {
+    let validation: Validation
+
+    var body: some View {
+        switch validation {
+        case .empty:
+            label("Checked as you type", icon: "circle.dashed", tint: DS.Palette.muted)
+        case .valid(let specs):
+            label(
+                specs.count == 1 ? "Valid" : "Valid, \(specs.count) providers",
+                icon: "checkmark.circle.fill",
+                tint: DS.Palette.success
+            )
+        case .invalid(let message):
+            label(message, icon: "xmark.circle.fill", tint: DS.Palette.danger)
+        }
+    }
+
+    private func label(_ text: String, icon: String, tint: Color) -> some View {
+        Label { Text(verbatim: text) } icon: { Image(systemName: icon).accessibilityHidden(true) }
+            .font(DS.Typography.callout)
+            .foregroundColor(tint)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Pieces
+
+private struct SpecPreview: View {
+    let spec: ProviderSpec
+
+    var body: some View {
+        Card {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: DS.Space.xxs) {
+                    Text(verbatim: spec.name).font(DS.Typography.headline)
+                    Text(verbatim: spec.id)
+                        .font(DS.Typography.mono)
+                        .foregroundColor(DS.Palette.muted)
+                }
+                Spacer(minLength: DS.Space.xs)
+                ModeBadge(mode: spec.mode)
+            }
+            Text("\(count(spec.fields?.count, "field")), \(count(spec.consents?.count, "consent"))")
+                .font(DS.Typography.callout)
+                .foregroundColor(DS.Palette.muted)
+            if let warning = spec.warning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(DS.Typography.callout)
+                    .foregroundColor(DS.Palette.warning)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func count(_ value: Int?, _ noun: String) -> String {
+        let value = value ?? 0
+        return value == 1 ? "1 \(noun)" : "\(value) \(noun)s"
+    }
+}
+
+private struct TextAction: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(DS.Typography.headline)
+                .foregroundColor(DS.Palette.accent)
+                .frame(minWidth: DS.Size.tapTarget, minHeight: DS.Size.tapTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
