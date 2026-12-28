@@ -62,6 +62,12 @@ struct ExportDocument: Codable, Hashable, Sendable {
     }
 }
 
+/// Published once per finished check or bulk run, for haptics.
+struct CheckFeedback: Hashable {
+    let id = UUID()
+    let passed: Bool
+}
+
 struct BulkProgress: Hashable {
     var done: Int
     var total: Int

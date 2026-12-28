@@ -15,6 +15,7 @@ struct ActiveView: View {
                         BulkProgressRow(progress: progress, onCancel: store.cancelBulkCheck)
                     }
                 }
+                if !store.isLoaded { SkeletonRows() }
                 if !visible.isEmpty {
                     Section {
                         ForEach(visible, content: row)

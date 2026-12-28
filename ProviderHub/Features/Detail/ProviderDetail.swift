@@ -45,7 +45,9 @@ struct ProviderDetail: View {
                         store.recordManualCheck(id, passed: passed)
                     }
                 } else if let record = store.lastResult[id], !isRunning {
-                    ResultCard(record: record).id(record.id)
+                    ResultCard(record: record)
+                        .id(record.id)
+                        .transition(.opacity)
                 }
                 moveCard(entry)
                 SpecCard(spec: entry.spec)

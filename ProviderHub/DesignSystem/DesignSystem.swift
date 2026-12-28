@@ -77,6 +77,7 @@ enum DS {
         // Animation.snappy needs iOS 17, so this spring stands in for it.
         static let snappy = Animation.spring(response: 0.25, dampingFraction: 0.86)
         static let fade = Animation.easeOut(duration: 0.2)
+        static let pulse = Animation.easeInOut(duration: 0.8).repeatForever(autoreverses: true)
         static let pressedScale: CGFloat = 0.98
     }
 }

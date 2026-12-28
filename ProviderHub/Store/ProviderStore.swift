@@ -16,6 +16,7 @@ final class ProviderStore: ObservableObject {
     @Published private(set) var runningChecks: Set<String> = []
     @Published private(set) var bulkProgress: BulkProgress?
     @Published private(set) var isLoaded = false
+    @Published private(set) var feedback: CheckFeedback?
     @Published var toast: ToastItem?
 
     private enum Unsaved { case entries, records }
@@ -285,6 +286,7 @@ final class ProviderStore: ObservableObject {
     }
 
     private func announce(_ record: CheckRecord) {
+        feedback = CheckFeedback(passed: record.passed)
         guard record.passed else {
             toast = ToastItem("\(record.providerName) failed: \(record.message)", style: .error)
             return
@@ -334,6 +336,7 @@ final class ProviderStore: ObservableObject {
         if Task.isCancelled {
             toast = ToastItem("Stopped. \(summary).", style: .warning)
         } else {
+            feedback = CheckFeedback(passed: failed == 0)
             let skipped = ids.count - targets.count
             let suffix = skipped > 0 ? ", \(skipped) manual skipped" : ""
             toast = ToastItem(summary + suffix, style: failed == 0 ? .success : .warning)

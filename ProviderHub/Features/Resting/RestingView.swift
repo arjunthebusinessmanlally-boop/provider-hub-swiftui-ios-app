@@ -10,6 +10,7 @@ struct RestingView: View {
     var body: some View {
         NavigationStack(path: $router.restingPath) {
             List {
+                if !store.isLoaded { SkeletonRows() }
                 if !visible.isEmpty {
                     Section {
                         ForEach(visible, content: row)

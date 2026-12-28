@@ -136,9 +136,11 @@ private struct WideButton: View {
 
 /// Shrinks slightly while pressed.
 struct PressableStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? DS.Motion.pressedScale : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? DS.Motion.pressedScale : 1)
             .animation(DS.Motion.snappy, value: configuration.isPressed)
     }
 }
@@ -155,6 +157,8 @@ struct SectionHeader: View {
                 .font(DS.Typography.captionStrong)
                 .textCase(.uppercase)
                 .foregroundColor(DS.Palette.muted)
+                .contentTransition(.numericText())
+                .animation(DS.Motion.snappy, value: title)
             if let subtitle {
                 Text(subtitle)
                     .font(DS.Typography.caption)
@@ -259,6 +263,8 @@ struct Toast: View {
     var actionTitle: String?
     var action: () -> Void = {}
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         HStack(spacing: DS.Space.s) {
             Image(systemName: style.icon)
@@ -267,7 +273,7 @@ struct Toast: View {
             Text(verbatim: message)
                 .font(DS.Typography.callout)
                 .foregroundColor(DS.Palette.text)
-                .lineLimit(3)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
             if let actionTitle {
                 Button(action: action) {
                     Text(actionTitle)
@@ -301,6 +307,7 @@ extension View {
 
 private struct ToastPresenter: ViewModifier {
     @Binding var item: ToastItem?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
@@ -313,7 +320,7 @@ private struct ToastPresenter: ViewModifier {
                     }
                     .id(item.id)
                     .padding(.top, DS.Space.xs)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .onTapGesture { self.item = nil }
                 }
             }
@@ -321,7 +328,9 @@ private struct ToastPresenter: ViewModifier {
             .task(id: item?.id) {
                 guard let shown = item else { return }
                 UIAccessibility.post(notification: .announcement, argument: shown.message)
-                try? await Task.sleep(nanoseconds: UInt64(shown.duration * 1_000_000_000))
+                // VoiceOver needs time to read the message and reach its action.
+                let duration = shown.duration * (UIAccessibility.isVoiceOverRunning ? 3 : 1)
+                try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
                 if !Task.isCancelled, item?.id == shown.id { item = nil }
             }
     }
